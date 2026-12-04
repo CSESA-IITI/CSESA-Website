@@ -1,7 +1,4 @@
--- DESTRUCTIVE RESET: sourcing this file removes all existing application data.
-CREATE DATABASE IF NOT EXISTS csesa;
-USE csesa;
-DROP TABLE IF EXISTS project_domains, project_members, user_skills, refresh_tokens, events, projects, contact_messages, skills, domains, users;
+-- Initialize an empty, explicitly selected database. Use migrations for existing databases.
 CREATE TABLE users (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
   email VARCHAR(254) NOT NULL UNIQUE,

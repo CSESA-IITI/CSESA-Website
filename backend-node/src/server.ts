@@ -466,42 +466,58 @@ app.post(
     catch (error) { return fail(res, 400, (error as Error).message); }
     const seen = new Set<string>();
     const results = [];
+    // Validate and hash before acquiring a transaction connection.
+    const prepared = [];
     for (const member of members) {
       const { row, email, warnings, errors } = member;
       if (seen.has(email)) errors.push("Duplicate email in this file.");
       seen.add(email);
-      if (errors.length) { results.push({ row, email, status: "skipped", errors, warnings }); continue; }
-      try {
-        await pool.execute(
-          "INSERT INTO users(email,password_hash,first_name,last_name,role,role_title,domain,graduation_year,department,personal_email,phone,github_link,linkedin_link,instagram_link,image_path,academic_year,all_domains) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-          [member.values[0], await bcrypt.hash(member.phone, 12), ...member.values.slice(1)],
-        );
-        results.push({ row, email, status: "created", errors: [], warnings });
-      } catch (error: any) {
-        if (error.code !== "ER_DUP_ENTRY") throw error;
-        if (req.body?.repair_missing === "true") {
-          const fields = ["first_name", "last_name", "role", "role_title", "domain", "graduation_year", "department", "personal_email", "phone", "github_link", "linkedin_link", "instagram_link", "image_path", "academic_year", "all_domains"];
-          const values = member.values.slice(1);
-          const sets = fields.map(field => field === "all_domains"
-            ? "all_domains=IF(all_domains IS NULL OR JSON_LENGTH(all_domains)=0,?,all_domains)"
-            : field === "academic_year" ? "academic_year=COALESCE(academic_year,?)"
-            : field === "role"
-              ? "role=IF(role='ASSOCIATE' AND role_title=? AND ?='HEAD','HEAD',role)"
-              : `${field}=COALESCE(NULLIF(${field},''),?)`);
-          const params: (string | number | null)[] = [];
-          fields.forEach((field, index) => {
-            if (field === "role") params.push(member.values[4], values[index]);
-            else params.push(values[index]);
-          });
-          const [updated] = await pool.execute<mysql.ResultSetHeader>(
-            `UPDATE users SET ${sets.join(',')} WHERE email=? AND is_admin=FALSE`,
-            [...params, email],
+      prepared.push({ member, passwordHash: errors.length ? null : await bcrypt.hash(member.phone, 12) });
+    }
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      for (const { member, passwordHash } of prepared) {
+        const { row, email, warnings, errors } = member;
+        if (errors.length) { results.push({ row, email, status: "skipped", errors, warnings }); continue; }
+        try {
+          await conn.execute(
+            "INSERT INTO users(email,password_hash,first_name,last_name,role,role_title,domain,graduation_year,department,personal_email,phone,github_link,linkedin_link,instagram_link,image_path,academic_year,all_domains) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [member.values[0], passwordHash, ...member.values.slice(1)],
           );
-          results.push({ row, email, status: updated.affectedRows ? "repaired" : "skipped", errors: updated.affectedRows ? [] : ["Admin accounts cannot be repaired through import."], warnings });
-        } else {
-          results.push({ row, email, status: "skipped", errors: ["An account with this email already exists. Enable repair to fill missing fields."], warnings });
+          results.push({ row, email, status: "created", errors: [], warnings });
+        } catch (error: any) {
+          if (error.code !== "ER_DUP_ENTRY") throw error;
+          if (req.body?.repair_missing === "true") {
+            const fields = ["first_name", "last_name", "role", "role_title", "domain", "graduation_year", "department", "personal_email", "phone", "github_link", "linkedin_link", "instagram_link", "image_path", "academic_year", "all_domains"];
+            const values = member.values.slice(1);
+            const sets = fields.map(field => field === "all_domains"
+              ? "all_domains=IF(all_domains IS NULL OR JSON_LENGTH(all_domains)=0,?,all_domains)"
+              : field === "academic_year" ? "academic_year=COALESCE(academic_year,?)"
+              : field === "role"
+                ? "role=IF(role='ASSOCIATE' AND role_title=? AND ?='HEAD','HEAD',role)"
+                : `${field}=COALESCE(NULLIF(${field},''),?)`);
+            const params: (string | number | null)[] = [];
+            fields.forEach((field, index) => {
+              if (field === "role") params.push(member.values[4], values[index]);
+              else params.push(values[index]);
+            });
+            const [updated] = await conn.execute<mysql.ResultSetHeader>(
+              `UPDATE users SET ${sets.join(',')} WHERE email=? AND is_admin=FALSE`,
+              [...params, email],
+            );
+            results.push({ row, email, status: updated.affectedRows ? "repaired" : "skipped", errors: updated.affectedRows ? [] : ["Admin accounts cannot be repaired through import."], warnings });
+          } else {
+            results.push({ row, email, status: "skipped", errors: ["An account with this email already exists. Enable repair to fill missing fields."], warnings });
+          }
         }
       }
+      await conn.commit();
+    } catch (error) {
+      await conn.rollback();
+      throw error;
+    } finally {
+      conn.release();
     }
     const created = results.filter(r => r.status === "created").length;
     const repaired = results.filter(r => r.status === "repaired").length;
