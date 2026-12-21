@@ -41,14 +41,15 @@ const About: React.FC = () => {
     fetchStats();
   }, []);
 
-  const useCounter = (end: number, duration: number = 2000) => {
+  const useCounter = (end: number, ready: boolean, duration: number = 2000) => {
     const [count, setCount] = useState<number>(0);
     const [hasAnimated, setHasAnimated] = useState<boolean>(false);
     const counterRef = useRef<HTMLDivElement>(null);
     const isInView = useInView(counterRef, { once: true, amount: 0.3 });
 
     useEffect(() => {
-      if (!hasAnimated && isInView) {
+      // Wait for real data, otherwise the one-time animation locks in 0.
+      if (!hasAnimated && isInView && ready) {
         setHasAnimated(true);
         let startTime: number | null = null;
         const animate = (currentTime: DOMHighResTimeStamp) => {
@@ -62,20 +63,26 @@ const About: React.FC = () => {
         };
         requestAnimationFrame(animate);
       }
-    }, [end, duration, hasAnimated, isInView]);
+    }, [end, ready, duration, hasAnimated, isInView]);
 
     return { count, ref: counterRef };
   };
 
-  const memberCounter = useCounter(systemStats?.activeMembers || 45);
-  const eventCounter = useCounter(systemStats?.totalEvents || 12);
-  const projectCounter = useCounter(systemStats?.totalProjects || 8);
-  const upcomingEventsCounter = useCounter(systemStats?.upcomingEvents || 3);
+  const memberCounter = useCounter(systemStats?.activeMembers ?? 0, !isLoading);
+  const eventCounter = useCounter(systemStats?.totalEvents ?? 0, !isLoading);
+  const projectCounter = useCounter(
+    systemStats?.totalProjects ?? 0,
+    !isLoading,
+  );
+  const upcomingEventsCounter = useCounter(
+    systemStats?.upcomingEvents ?? 0,
+    !isLoading,
+  );
 
   const textY: MotionValue<string> = useTransform(
     scrollYProgress,
     [0, 1],
-    ["0%", "50%"]
+    ["0%", "50%"],
   );
 
   const paragraph = [
@@ -153,7 +160,11 @@ const About: React.FC = () => {
       label: "Upcoming Events",
       color: "text-orange-400",
     },
-    { counter: projectCounter, label: "Total Projects", color: "text-purple-400" },
+    {
+      counter: projectCounter,
+      label: "Total Projects",
+      color: "text-purple-400",
+    },
   ];
 
   return (
@@ -198,8 +209,8 @@ const About: React.FC = () => {
               About CSESA
             </h2>
             <p className="text-slate-300 leading-relaxed font-light alegreya-sans-sc-regular">
-              Fostering innovation, collaboration, and all-round growth in
-              the next generation of computer scientists.
+              Fostering innovation, collaboration, and all-round growth in the
+              next generation of computer scientists.
             </p>
           </GlowCard>
 
@@ -211,9 +222,9 @@ const About: React.FC = () => {
               Mission
             </h2>
             <p className="text-slate-300 leading-relaxed font-light alegreya-sans-sc-regular">
-              To nurture an inclusive ecosystem that blends academic
-              learning, industry practice, and community engagement for
-              holistic student growth.
+              To nurture an inclusive ecosystem that blends academic learning,
+              industry practice, and community engagement for holistic student
+              growth.
             </p>
           </GlowCard>
         </motion.div>

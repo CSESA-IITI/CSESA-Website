@@ -8,7 +8,7 @@ export interface SocialLink {
 
 export const siteConfig = {
   name: "CSESA",
-  url: "https://csesa-iiti.github.io/CSESA-Website/",
+  url: "https://csesa.iiti.ac.in",
   email: "csesa@iiti.ac.in",
   github: "https://github.com/CSESA-IITI",
   linkedin: "https://linkedin.com/company/csesa-iit-indore",
