@@ -26,6 +26,7 @@
     "lucide-react": "^0.510.0",
     "motion": "^12.16.0",
     "ogl": "^1.0.11",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-router-dom": "^7.9.4",

@@ -8,6 +8,7 @@ import { ToastProvider } from "./contexts/ToastContext";
 import FuturisticNavbar from "./components/Navbar";
 import ToastContainer from "./components/ToastContainer";
 import OnboardingModal from "./components/OnboardingModal";
+const LazyVault = lazy(() => import("./pages/Vault"));
 
 const LazyHome = lazy(() => import("./pages/Home"));
 const LazyTeam = lazy(() => import("./pages/Team"));
@@ -65,6 +66,7 @@ function App() {
                 <Route path="/contact" element={<LazyContact />} />
                 <Route path="/login" element={<LazyLogin />} />
                 <Route path="/profile" element={<LazyProfile />} />
+                <Route path="/vault" element={<LazyVault />} />
                 <Route path="*" element={<LazyNotFound />} />
               </Routes>
             </Suspense>

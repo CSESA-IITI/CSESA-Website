@@ -74,6 +74,13 @@ class AuthService {
     return response.data;
   }
 
+  async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+    await apiClient.post('/profile/change-password/', {
+      current_password: currentPassword,
+      new_password: newPassword,
+    });
+  }
+
   async refreshUserData(): Promise<User | null> {
     try {
       const response = await apiClient.get('/profile/');

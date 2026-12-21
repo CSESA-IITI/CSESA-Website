@@ -7,6 +7,7 @@ import authService from "../services/authService";
 import skillService, { Skill } from "../services/skillService";
 import LoadingSpinner from "../components/LoadingSpinner";
 import CreateUserModal from "../components/CreateUserModal";
+import { LockKeyhole, ShieldCheck, Eye, EyeOff, CheckCircle2 } from "lucide-react";
 
 const Profile: React.FC = () => {
   const { user, setUser } = useAuth();
@@ -32,6 +33,10 @@ const Profile: React.FC = () => {
   const [availableSkills, setAvailableSkills] = useState<Skill[]>([]);
   const [userSkills, setUserSkills] = useState<string[]>([]);
   const [newSkill, setNewSkill] = useState<string>("");
+  const [passwordForm, setPasswordForm] = useState({ current: "", next: "", confirm: "" });
+  const [passwordBusy, setPasswordBusy] = useState(false);
+  const [showPasswords, setShowPasswords] = useState(false);
+
 
   useEffect(() => {
     if (user) {
@@ -242,7 +247,7 @@ const Profile: React.FC = () => {
   }
 
   return (
-    <section className="relative min-h-screen bg-black text-white px-4 py-32 overflow-hidden">
+    <section className="relative min-h-screen bg-[#070b14] text-white px-4 py-28 md:py-32 overflow-hidden">
       {/* Background Effects */}
       <motion.div
         className="absolute top-24 right-24 w-96 h-96 rounded-full bg-blue-500 opacity-20 filter blur-xl"
@@ -260,18 +265,18 @@ const Profile: React.FC = () => {
         transition={{ duration: 20, repeat: Infinity, ease: "linear" }}
       />
 
-      <div className="relative max-w-4xl mx-auto z-10">
+      <div className="relative max-w-6xl mx-auto z-10">
         <motion.div
           initial={{ opacity: 0, y: -50 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.8 }}
-          className="text-center mb-12"
+          className="text-left mb-10 border-b border-white/10 pb-8"
         >
-          <span className="inline-block px-4 py-2 bg-gradient-to-r from-blue-500/20 to-cyan-600/20 rounded-full border border-blue-400/30 text-blue-300 text-base font-mono mb-4">
+          <span className="inline-flex items-center gap-2 px-3 py-1.5 bg-cyan-300/10 rounded-full border border-cyan-200/20 text-cyan-200 text-xs tracking-[.22em] font-mono mb-5">
             &lt;PROFILE_MANAGEMENT/&gt;
           </span>
-          <h1 className="text-4xl md:text-5xl font-bold bg-gradient-to-r from-white to-gray-300 bg-clip-text text-transparent">
-            Your Profile
+          <h1 className="text-4xl md:text-6xl font-semibold tracking-tight text-white">
+            Account overview
           </h1>
         </motion.div>
 
@@ -306,7 +311,7 @@ const Profile: React.FC = () => {
           variants={containerVariants}
           initial="hidden"
           animate="visible"
-          className="bg-gradient-to-br from-white/5 to-blue-500/5 border border-blue-400/20 rounded-2xl p-8 backdrop-blur-md shadow-2xl"
+          className="bg-[#101827]/90 border border-white/10 rounded-3xl p-5 md:p-9 backdrop-blur-xl shadow-[0_24px_90px_rgba(0,0,0,.35)]"
         >
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
             <motion.div variants={itemVariants} className="lg:col-span-1">
@@ -806,6 +811,45 @@ const Profile: React.FC = () => {
           </div>
         </motion.div>
       </div>
+
+      <motion.section
+        initial={{ opacity: 0, y: 18 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.12 }}
+        className="relative mt-6 overflow-hidden rounded-3xl border border-cyan-200/15 bg-gradient-to-br from-[#101d2b] to-[#0d1421] p-6 md:p-8 shadow-2xl"
+      >
+        <div className="absolute -right-16 -top-20 h-56 w-56 rounded-full bg-cyan-400/10 blur-3xl pointer-events-none" />
+        <div className="relative flex flex-col md:flex-row md:items-start md:justify-between gap-6">
+          <div className="max-w-sm">
+            <div className="mb-4 inline-flex h-11 w-11 items-center justify-center rounded-2xl border border-cyan-200/20 bg-cyan-300/10 text-cyan-200"><LockKeyhole size={20}/></div>
+            <p className="text-xs uppercase tracking-[.24em] text-cyan-200/80">Security settings</p>
+            <h2 className="mt-2 text-2xl font-semibold">Change password</h2>
+            <p className="mt-2 text-sm leading-6 text-slate-400">Keep your CSESA account secure. Use at least 12 characters and avoid reusing an old password.</p>
+            <div className="mt-5 flex items-center gap-2 text-xs text-slate-400"><ShieldCheck size={15} className="text-emerald-300"/> Your password is securely hashed on the server.</div>
+          </div>
+          <form className="w-full max-w-xl space-y-4" onSubmit={async (event) => {
+            event.preventDefault();
+            if (passwordForm.next.length < 12) { addToast({ type: "error", title: "Password too short", message: "Use at least 12 characters." }); return; }
+            if (passwordForm.next !== passwordForm.confirm) { addToast({ type: "error", title: "Passwords do not match", message: "Please confirm your new password again." }); return; }
+            setPasswordBusy(true);
+            try { await authService.changePassword(passwordForm.current, passwordForm.next); setPasswordForm({ current: "", next: "", confirm: "" }); addToast({ type: "success", title: "Password changed", message: "Your password has been updated." }); }
+            catch (error: any) { addToast({ type: "error", title: "Could not change password", message: error?.response?.data?.detail || error?.response?.data?.message || error?.response?.data?.error || "Check your current password and try again." }); }
+            finally { setPasswordBusy(false); }
+          }}>
+            {[{key:"current",label:"Current password",hint:"Enter your existing password"},{key:"next",label:"New password",hint:"At least 12 characters"},{key:"confirm",label:"Confirm new password",hint:"Re-enter your new password"}].map((field) => (
+              <div key={field.key}>
+                <label className="mb-2 block text-sm font-medium text-slate-200">{field.label}</label>
+                <div className="relative">
+                  <input required minLength={field.key === "current" ? 1 : 12} maxLength={128} autoComplete={field.key === "current" ? "current-password" : "new-password"} type={showPasswords ? "text" : "password"} value={passwordForm[field.key as keyof typeof passwordForm]} onChange={(e) => setPasswordForm(prev => ({ ...prev, [field.key]: e.target.value }))} placeholder={field.hint} className="w-full rounded-xl border border-white/10 bg-[#080f1b] px-4 py-3 pr-12 text-sm text-white outline-none transition placeholder:text-slate-600 focus:border-cyan-300/60 focus:ring-2 focus:ring-cyan-300/10" />
+                  {field.key === "current" && <button type="button" onClick={() => setShowPasswords(v => !v)} aria-label={showPasswords ? "Hide passwords" : "Show passwords"} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white">{showPasswords ? <EyeOff size={18}/> : <Eye size={18}/>}</button>}
+                </div>
+              </div>
+            ))}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+              <p className="flex items-center gap-2 text-xs text-slate-500"><CheckCircle2 size={14} className="text-emerald-300"/> Minimum 12 characters</p>
+              <button disabled={passwordBusy || !passwordForm.current || !passwordForm.next || !passwordForm.confirm} type="submit" className="rounded-xl bg-cyan-300 px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-cyan-200 disabled:cursor-not-allowed disabled:opacity-40">{passwordBusy ? "Updating…" : "Update password"}</button>
+            </div>
+          </form>
+        </div>
+      </motion.section>
 
       {/* Create User Modal */}
       {canCreateUsers && isImportOpen && (
