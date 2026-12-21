@@ -1,6 +1,7 @@
 import { resolveProfileImage } from "./profileImage.js";
 import "dotenv/config";
 import { prepareImport } from "./memberImport.js";
+import { prepareEventImport, prepareProjectImport } from "./contentImport.js";
 import bcrypt from "bcryptjs";
 import cors from "cors";
 import express, { NextFunction, Request, Response } from "express";
@@ -635,6 +636,201 @@ app.post(
       skipped: results.length - created - repaired,
       results,
     });
+  }),
+);
+type ContentImportResult = {
+  row: number;
+  label: string;
+  status: "created" | "skipped";
+  errors: string[];
+  warnings: string[];
+};
+const importSummary = (results: ContentImportResult[]) => {
+  const created = results.filter((r) => r.status === "created").length;
+  return { created, skipped: results.length - created, results };
+};
+app.post(
+  "/api/admin/projects/import/",
+  authenticate,
+  requireAdmin,
+  memberUpload.single("file"),
+  asyncRoute(async (req: AuthedRequest, res) => {
+    if (!req.file || !req.file.originalname.toLowerCase().endsWith(".csv"))
+      return fail(res, 400, "Upload a UTF-8 CSV file using the file field.");
+    let projects;
+    try {
+      projects = prepareProjectImport(req.file.buffer.toString("utf8"));
+    } catch (error) {
+      return fail(res, 400, (error as Error).message);
+    }
+    const seen = new Set<string>();
+    const results: ContentImportResult[] = [];
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      for (const project of projects) {
+        const { row, name, errors, warnings } = project;
+        const nameKey = name.toLowerCase();
+        if (name && seen.has(nameKey))
+          errors.push("Duplicate project name in this file.");
+        seen.add(nameKey);
+        if (!errors.length) {
+          const [existing] = await conn.execute<RowDataPacket[]>(
+            "SELECT id FROM projects WHERE name=? LIMIT 1",
+            [name],
+          );
+          if (existing[0])
+            errors.push("A project with this name already exists.");
+        }
+        if (errors.length) {
+          results.push({
+            row,
+            label: name,
+            status: "skipped",
+            errors,
+            warnings,
+          });
+          continue;
+        }
+        const domainIds: number[] = [];
+        for (const domainName of project.domains) {
+          const [found] = await conn.execute<RowDataPacket[]>(
+            "SELECT id FROM domains WHERE name=? LIMIT 1",
+            [domainName],
+          );
+          if (found[0]) domainIds.push(found[0].id);
+          else {
+            const [inserted] = await conn.execute<mysql.ResultSetHeader>(
+              "INSERT INTO domains(name) VALUES(?)",
+              [domainName],
+            );
+            domainIds.push(inserted.insertId);
+            warnings.push(`New domain created: ${domainName}.`);
+          }
+        }
+        const memberIds: number[] = [];
+        if (project.memberEmails.length) {
+          const [users] = await conn.query<RowDataPacket[]>(
+            "SELECT id,LOWER(email) AS email FROM users WHERE LOWER(email) IN (?)",
+            [project.memberEmails],
+          );
+          const found = new Set(users.map((u) => u.email));
+          memberIds.push(...users.map((u) => u.id));
+          const missing = project.memberEmails.filter((e) => !found.has(e));
+          if (missing.length)
+            warnings.push(
+              `No account found for team members: ${missing.join(", ")}.`,
+            );
+        }
+        const [created] = await conn.execute<mysql.ResultSetHeader>(
+          "INSERT INTO projects(name,description,tech_stack,github_link,deployment_link,created_by) VALUES(?,?,?,?,?,?)",
+          [
+            name,
+            project.description,
+            project.techStack,
+            project.githubLink,
+            project.deploymentLink,
+            req.user!.id,
+          ],
+        );
+        for (const domainId of new Set(domainIds))
+          await conn.execute(
+            "INSERT IGNORE INTO project_domains(project_id,domain_id) VALUES(?,?)",
+            [created.insertId, domainId],
+          );
+        for (const userId of new Set(memberIds))
+          await conn.execute(
+            "INSERT IGNORE INTO project_members(project_id,user_id) VALUES(?,?)",
+            [created.insertId, userId],
+          );
+        results.push({
+          row,
+          label: name,
+          status: "created",
+          errors: [],
+          warnings,
+        });
+      }
+      await conn.commit();
+    } catch (error) {
+      await conn.rollback();
+      throw error;
+    } finally {
+      conn.release();
+    }
+    res.json(importSummary(results));
+  }),
+);
+app.post(
+  "/api/admin/events/import/",
+  authenticate,
+  requireAdmin,
+  memberUpload.single("file"),
+  asyncRoute(async (req: AuthedRequest, res) => {
+    if (!req.file || !req.file.originalname.toLowerCase().endsWith(".csv"))
+      return fail(res, 400, "Upload a UTF-8 CSV file using the file field.");
+    let events;
+    try {
+      events = prepareEventImport(req.file.buffer.toString("utf8"));
+    } catch (error) {
+      return fail(res, 400, (error as Error).message);
+    }
+    const seen = new Set<string>();
+    const results: ContentImportResult[] = [];
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      for (const event of events) {
+        const { row, title, errors, warnings, date } = event;
+        const eventKey = `${title.toLowerCase()}|${date?.getTime()}`;
+        if (date && seen.has(eventKey))
+          errors.push("Duplicate event (same title and date) in this file.");
+        seen.add(eventKey);
+        if (!errors.length) {
+          const [existing] = await conn.execute<RowDataPacket[]>(
+            "SELECT id FROM events WHERE title=? AND date=? LIMIT 1",
+            [title, date],
+          );
+          if (existing[0])
+            errors.push("An event with this title and date already exists.");
+        }
+        if (errors.length) {
+          results.push({
+            row,
+            label: title,
+            status: "skipped",
+            errors,
+            warnings,
+          });
+          continue;
+        }
+        await conn.execute(
+          "INSERT INTO events(title,description,date,location,image_path,created_by) VALUES(?,?,?,?,?,?)",
+          [
+            title,
+            event.description,
+            date,
+            event.location,
+            event.imagePath,
+            req.user!.id,
+          ],
+        );
+        results.push({
+          row,
+          label: title,
+          status: "created",
+          errors: [],
+          warnings,
+        });
+      }
+      await conn.commit();
+    } catch (error) {
+      await conn.rollback();
+      throw error;
+    } finally {
+      conn.release();
+    }
+    res.json(importSummary(results));
   }),
 );
 
