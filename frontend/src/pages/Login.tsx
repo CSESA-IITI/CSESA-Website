@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import Magnet from "../components/ui/Magnet";
+import { ArrowUpRight, ShieldCheck, Sparkles } from "lucide-react";
 import { useAuth } from "../contexts/AuthContext";
 
 const Login: React.FC = () => {
@@ -56,26 +57,32 @@ const Login: React.FC = () => {
   };
 
   return (
-    <section className="relative min-h-screen flex items-center justify-center bg-black text-white px-4 ">
+    <section className="relative min-h-screen flex items-center justify-center overflow-hidden bg-[#070b14] text-white px-4 py-24">
+      <div className="pointer-events-none absolute inset-0 opacity-30" style={{ backgroundImage: "linear-gradient(rgba(100,220,255,.07) 1px, transparent 1px), linear-gradient(90deg, rgba(100,220,255,.07) 1px, transparent 1px)", backgroundSize: "54px 54px", maskImage: "radial-gradient(ellipse at center, black, transparent 75%)" }} />
+      <div className="pointer-events-none absolute -left-32 top-1/4 h-96 w-96 rounded-full bg-cyan-500/10 blur-3xl" />
+      <div className="pointer-events-none absolute -right-24 bottom-0 h-96 w-96 rounded-full bg-blue-600/10 blur-3xl" />
       <motion.div
-        className="w-full max-w-md bg-gradient-to-b from-blue-400 to-white rounded-2xl shadow-2xl px-8 py-12 
-        before:absolute before:inset-0 before:content-[''] before:bg-[url('/noise_texture_3.png')] before:opacity-40 before:z-0"
+        className="relative w-full max-w-md overflow-hidden rounded-[28px] border border-white/10 bg-[#101827]/90 px-7 py-10 shadow-[0_30px_100px_rgba(0,0,0,.55)] backdrop-blur-2xl md:px-10"
         variants={cardVariants}
         initial="hidden"
         animate="visible"
       >
         <div className="relative z-10">
           <motion.h2
-            className="text-3xl font-extrabold text-center mb-6 bg-clip-text text-white vamos tracking-widest"
+            className="text-3xl font-semibold text-center mb-3 text-white tracking-tight"
             variants={itemVariants}
           >
-            LOGIN
+            CSESA <span className="text-cyan-300">/</span> LOGIN
           </motion.h2>
+          <motion.div variants={itemVariants} className="mb-8 text-center">
+            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-cyan-200/20 bg-cyan-300/10 text-cyan-200"><Sparkles size={21}/></div>
+            <p className="text-sm text-slate-400">Your community. Your workspace. One secure sign-in.</p>
+          </motion.div>
 
           <form onSubmit={handleSubmit} className="space-y-6 ">
             <motion.div variants={itemVariants}>
               <label
-                className="block text-sm font-medium mb-2 alegreya-sans-sc-regular"
+                className="block text-sm font-medium mb-2 text-slate-200"
                 htmlFor="email"
               >
                 Email
@@ -83,7 +90,7 @@ const Login: React.FC = () => {
               <input
                 id="email"
                 type="email"
-                className="w-full text-xs px-4 py-2 rounded-lg bg-transparent border border-blue-400/30 focus:outline-none focus:ring-2 focus:ring-blue-400 vamos"
+                className="w-full px-4 py-3 rounded-xl bg-[#080f1b] text-white border border-white/10 focus:outline-none focus:border-cyan-300/60 focus:ring-2 focus:ring-cyan-300/10 placeholder:text-slate-600"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 autoComplete="email"
@@ -92,7 +99,7 @@ const Login: React.FC = () => {
 
             <motion.div variants={itemVariants}>
               <label
-                className="block text-sm font-medium mb-2 alegreya-sans-sc-regular"
+                className="block text-sm font-medium mb-2 text-slate-200"
                 htmlFor="password"
               >
                 Password
@@ -100,7 +107,7 @@ const Login: React.FC = () => {
               <input
                 id="password"
                 type="password"
-                className="w-full px-4 py-2 rounded-lg bg-transparent border border-blue-400/30 focus:outline-none focus:ring-2 focus:ring-blue-400"
+                className="w-full px-4 py-3 rounded-xl bg-[#080f1b] text-white border border-white/10 focus:outline-none focus:border-cyan-300/60 focus:ring-2 focus:ring-cyan-300/10 placeholder:text-slate-600"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 autoComplete="current-password"
@@ -110,7 +117,7 @@ const Login: React.FC = () => {
             <AnimatePresence>
               {error && (
                 <motion.div
-                  className="text-red-400 text-sm font-medium text-center"
+                  className="rounded-xl border border-red-400/20 bg-red-400/10 px-4 py-3 text-red-300 text-sm font-medium text-center"
                   variants={errorVariants}
                   initial="initial"
                   animate="animate"
@@ -128,15 +135,16 @@ const Login: React.FC = () => {
               <Magnet padding={500} disabled={false} magnetStrength={10}>
                 <motion.button
                   type="submit"
-                  className="alegreya-sans-sc-regular w-full px-6 py-4 rounded-lg bg-gradient-to-r from-blue-400 to-blue-500 font-bold text-white hover:from-blue-500 hover:to-blue-600 transition-all shadow-lg"
+                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-cyan-300 px-6 py-4 font-semibold text-slate-950 transition-all shadow-[0_10px_35px_rgba(103,232,249,.15)] hover:bg-cyan-200"
                   whileHover={{ scale: 1.05 }}
                   whileTap={{ scale: 0.95 }}
                 >
-                  Sign In
+                  Sign in <ArrowUpRight size={18}/>
                 </motion.button>
               </Magnet>
             </motion.div>
           </form>
+          <div className="mt-8 flex items-center justify-center gap-2 text-xs text-slate-500"><ShieldCheck size={14} className="text-emerald-300"/> Secure member access</div>
         </div>
       </motion.div>
     </section>

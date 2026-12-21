@@ -7,16 +7,21 @@ import { useAuth } from "../contexts/AuthContext";
 const FuturisticNavbar: React.FC = () => {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [hoveredItem, setHoveredItem] = useState<string | null>(null);
-  const { isAuthenticated, logout } = useAuth();
+  const { isAuthenticated, logout, user } = useAuth();
   const { pathname } = useLocation(); 
 
   const navItems = [
-    { name: "Home", href: "/" },
-    { name: "Events", href: "/events" },
-    { name: "Team", href: "/team" },
-    { name: "Projects", href: "/projects" },
-    { name: "Contact", href: "/contact" },
-  ];
+  { name: "Home", href: "/" },
+  { name: "Events", href: "/events" },
+  { name: "Team", href: "/team" },
+  { name: "Projects", href: "/projects" },
+  { name: "Contact", href: "/contact" },
+
+  ...(user &&
+  (["COORDINATOR", "PRESIDENT", "VICE_PRESIDENT", "HEAD"].includes(user.role) || user.is_admin)
+    ? [{ name: "Secure Vault", href: "/vault" }]
+    : []),
+];
 
   const renderAuthButtons = (isMobile: boolean = false) => {
     const commonButtonClasses = "px-4 py-2 rounded-lg text-white font-medium transition-colors duration-300";
