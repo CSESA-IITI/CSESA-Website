@@ -18,7 +18,7 @@ const FuturisticNavbar: React.FC = () => {
   { name: "Contact", href: "/contact" },
 
   ...(user &&
-  (user.role === "COORDINATOR" || user.is_admin)
+  (["COORDINATOR", "PRESIDENT", "VICE_PRESIDENT", "HEAD"].includes(user.role) || user.is_admin)
     ? [{ name: "Secure Vault", href: "/vault" }]
     : []),
 ];

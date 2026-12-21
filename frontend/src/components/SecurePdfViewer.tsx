@@ -16,72 +16,157 @@ interface Props {
   watermark: string;
 }
 
-export default function SecurePdfViewer({
-  src,
-  watermark,
-}: Props) {
+export default function SecurePdfViewer({ src, watermark }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [document, setDocument] =
+  const renderTaskRef = useRef<pdfjs.RenderTask | null>(null);
+
+  const [pdfDocument, setPdfDocument] =
     useState<pdfjs.PDFDocumentProxy | null>(null);
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
+  // Load the PDF.
   useEffect(() => {
     let active = true;
+    let loadingTask: ReturnType<typeof pdfjs.getDocument> | null = null;
+    let loadedDocument: pdfjs.PDFDocumentProxy | null = null;
+
     setLoading(true);
     setError("");
     setPage(1);
-    setDocument(null);
+    setPdfDocument(null);
 
-    const task = pdfjs.getDocument(src);
+    const load = async () => {
+      try {
+        const response = await fetch(src);
 
-    task.promise
-      .then((pdf) => {
-        if (active) setDocument(pdf);
-      })
-      .catch(() => {
-        if (active) setError("Unable to render this document.");
-      })
-      .finally(() => {
+        if (!response.ok) {
+          throw new Error(`Document fetch failed (${response.status}).`);
+        }
+
+        const buffer = await response.arrayBuffer();
+        const bytes = new Uint8Array(buffer);
+
+        if (
+          bytes.length < 5 ||
+          bytes[0] !== 0x25 ||
+          bytes[1] !== 0x50 ||
+          bytes[2] !== 0x44 ||
+          bytes[3] !== 0x46 ||
+          bytes[4] !== 0x2d
+        ) {
+          throw new Error("The server did not return a valid PDF.");
+        }
+
+        if (!active) return;
+
+        loadingTask = pdfjs.getDocument({
+          data: bytes,
+          isEvalSupported: false,
+        });
+
+        loadedDocument = await loadingTask.promise;
+
+        if (!active) {
+          await loadedDocument.destroy();
+          loadedDocument = null;
+          return;
+        }
+
+        setPdfDocument(loadedDocument);
+      } catch (cause) {
+        if (active) {
+          console.error("PDF loading failed:", cause);
+          setError(
+            cause instanceof Error
+              ? cause.message
+              : "Unable to load this PDF."
+          );
+        }
+      } finally {
         if (active) setLoading(false);
-      });
+      }
+    };
+
+    void load();
 
     return () => {
       active = false;
-      void task.destroy();
+
+      renderTaskRef.current?.cancel();
+      renderTaskRef.current = null;
+
+      if (loadedDocument) {
+        void loadedDocument.destroy();
+      } else if (loadingTask) {
+        void loadingTask.destroy();
+      }
     };
   }, [src]);
 
+  // Render the selected page.
   useEffect(() => {
-    if (!document || !canvasRef.current) return;
+    if (!pdfDocument || !canvasRef.current) return;
 
     let active = true;
-    let renderTask: pdfjs.RenderTask | undefined;
+    let renderTask: pdfjs.RenderTask | null = null;
+
+    setLoading(true);
+    setError("");
 
     const render = async () => {
       try {
-        const pdfPage = await document.getPage(page);
+        const pdfPage = await pdfDocument.getPage(page);
+
         if (!active || !canvasRef.current) return;
 
+        const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
         const viewport = pdfPage.getViewport({ scale: 1.35 });
+
         const canvas = canvasRef.current;
-        const context = canvas.getContext("2d");
+        const context = canvas.getContext("2d", { alpha: false });
 
-        if (!context) return;
+        if (!context) {
+          throw new Error("Could not initialize the PDF canvas.");
+        }
 
-        canvas.width = viewport.width;
-        canvas.height = viewport.height;
+        canvas.width = Math.floor(viewport.width * pixelRatio);
+        canvas.height = Math.floor(viewport.height * pixelRatio);
+
+        canvas.style.width = `${viewport.width}px`;
+        canvas.style.height = `${viewport.height}px`;
 
         renderTask = pdfPage.render({
           canvasContext: context,
           viewport,
+          transform: pixelRatio === 1
+            ? undefined
+            : [pixelRatio, 0, 0, pixelRatio, 0, 0],
         });
 
+        renderTaskRef.current = renderTask;
+
         await renderTask.promise;
-      } catch (err) {
-        if (active) {
-          console.error("PDF rendering failed", err);
+
+        if (active) setLoading(false);
+      } catch (cause) {
+        if (
+          active &&
+          !(cause instanceof Error &&
+            cause.name === "RenderingCancelledException")
+        ) {
+          console.error("PDF rendering failed:", cause);
+          setError(
+            cause instanceof Error
+              ? cause.message
+              : "Could not render this page."
+          );
+          setLoading(false);
+        }
+      } finally {
+        if (renderTaskRef.current === renderTask) {
+          renderTaskRef.current = null;
         }
       }
     };
@@ -92,16 +177,19 @@ export default function SecurePdfViewer({
       active = false;
       renderTask?.cancel();
     };
-  }, [document, page]);
+  }, [pdfDocument, page]);
 
   return (
     <div
-      className="relative overflow-hidden rounded-2xl border
-        border-cyan-300/20 bg-[#080e18]"
+      className="relative overflow-hidden rounded-2xl border border-cyan-300/20 bg-[#080e18]"
       onContextMenu={(event) => event.preventDefault()}
+      onDragStart={(event) => event.preventDefault()}
+      style={{
+        WebkitTouchCallout: "none",
+        userSelect: "none",
+      }}
     >
-      <div className="flex items-center justify-between border-b
-        border-white/10 px-4 py-3">
+      <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
         <div className="flex items-center gap-2 text-cyan-200">
           <ShieldCheck size={18} />
           <span className="text-xs font-semibold tracking-wider">
@@ -109,52 +197,45 @@ export default function SecurePdfViewer({
           </span>
         </div>
 
-        {document && (
+        {pdfDocument && (
           <span className="text-xs text-slate-400">
-            Page {page} / {document.numPages}
+            Page {page} / {pdfDocument.numPages}
           </span>
         )}
       </div>
 
-      <div className="relative flex min-h-[400px] justify-center
-        overflow-auto bg-[#111827] p-4">
-
+      <div className="relative flex min-h-[400px] justify-center overflow-auto bg-[#111827] p-4">
         {loading && (
-          <div className="flex items-center gap-2 text-cyan-200">
+          <div className="absolute inset-0 z-20 flex items-center justify-center gap-2 bg-[#111827]/90 text-cyan-200">
             <LoaderCircle className="animate-spin" />
-            Loading secure document...
+            Loading document...
           </div>
         )}
 
         {error && (
-          <p className="text-red-400">{error}</p>
+          <div className="max-w-2xl self-center rounded-xl border border-red-400/20 bg-red-400/5 p-4 text-sm text-red-300">
+            {error}
+          </div>
         )}
 
         <div className="relative h-fit">
           <canvas
             ref={canvasRef}
-            className={`max-w-full ${
-              loading || error ? "hidden" : "block"
+            className={`block h-auto max-w-full ${
+              error ? "hidden" : ""
             }`}
-            style={{
-              height: "auto",
-              userSelect: "none",
-            }}
+            style={{ userSelect: "none" }}
           />
 
-          {!loading && !error && (
+          {pdfDocument && !error && (
             <div
-              className="pointer-events-none absolute inset-0
-                grid select-none grid-cols-2 gap-12 overflow-hidden
-                opacity-[0.13]"
+              className="pointer-events-none absolute inset-0 grid select-none grid-cols-2 gap-12 overflow-hidden opacity-[0.16]"
               aria-hidden="true"
             >
               {Array.from({ length: 8 }).map((_, index) => (
                 <div
                   key={index}
-                  className="flex items-center justify-center
-                    -rotate-35 whitespace-nowrap text-xs
-                    font-bold text-cyan-900"
+                  className="flex items-center justify-center -rotate-[35deg] whitespace-nowrap text-xs font-bold text-cyan-900"
                 >
                   {watermark}
                 </div>
@@ -164,14 +245,12 @@ export default function SecurePdfViewer({
         </div>
       </div>
 
-      <div className="flex items-center justify-center gap-5
-        border-t border-white/10 px-4 py-3">
-
+      <div className="flex items-center justify-center gap-5 border-t border-white/10 px-4 py-3">
         <button
-          disabled={page <= 1 || loading}
-          onClick={() => setPage((p) => Math.max(1, p - 1))}
-          className="rounded-lg p-2 text-white hover:bg-white/10
-            disabled:opacity-30"
+          type="button"
+          disabled={page <= 1 || loading || !pdfDocument}
+          onClick={() => setPage((current) => Math.max(1, current - 1))}
+          className="rounded-lg p-2 text-white hover:bg-white/10 disabled:opacity-30"
           aria-label="Previous page"
         >
           <ChevronLeft />
@@ -182,14 +261,18 @@ export default function SecurePdfViewer({
         </span>
 
         <button
-          disabled={!document || page >= document.numPages || loading}
+          type="button"
+          disabled={
+            !pdfDocument ||
+            page >= pdfDocument.numPages ||
+            loading
+          }
           onClick={() =>
-            setPage((p) =>
-              Math.min(document!.numPages, p + 1)
+            setPage((current) =>
+              Math.min(pdfDocument!.numPages, current + 1)
             )
           }
-          className="rounded-lg p-2 text-white hover:bg-white/10
-            disabled:opacity-30"
+          className="rounded-lg p-2 text-white hover:bg-white/10 disabled:opacity-30"
           aria-label="Next page"
         >
           <ChevronRight />
