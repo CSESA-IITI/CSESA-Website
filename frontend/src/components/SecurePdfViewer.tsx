@@ -26,11 +26,51 @@ export default function SecurePdfViewer({ src, watermark }: Props) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
+  const [concealed, setConcealed] = useState(false);
+
+  // Screenshot deterrents. A web page cannot truly block screen capture.
+  useEffect(() => {
+    const conceal = () => setConcealed(true);
+
+    const onVisibility = () => {
+      if (document.hidden) conceal();
+    };
+
+    const onKey = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      const shortcut =
+        (event.ctrlKey || event.metaKey) && (key === "p" || key === "s");
+      // Windows and macOS capture shortcuts start with Meta + Shift.
+      const capture =
+        key === "printscreen" || (event.metaKey && event.shiftKey);
+
+      if (shortcut) event.preventDefault();
+
+      if (shortcut || capture) {
+        conceal();
+        if (key === "printscreen") {
+          void navigator.clipboard?.writeText("").catch(() => {});
+        }
+      }
+    };
+
+    window.addEventListener("blur", conceal);
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("keyup", onKey);
+
+    return () => {
+      window.removeEventListener("blur", conceal);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onKey);
+    };
+  }, []);
+
   // Load the PDF.
   useEffect(() => {
     let active = true;
     let loadingTask: ReturnType<typeof pdfjs.getDocument> | null = null;
-    let loadedDocument: pdfjs.PDFDocumentProxy | null = null;
 
     setLoading(true);
     setError("");
@@ -63,16 +103,11 @@ export default function SecurePdfViewer({ src, watermark }: Props) {
 
         loadingTask = pdfjs.getDocument({
           data: bytes,
-          isEvalSupported: false,
         });
 
-        loadedDocument = await loadingTask.promise;
+        const loadedDocument = await loadingTask.promise;
 
-        if (!active) {
-          await loadedDocument.destroy();
-          loadedDocument = null;
-          return;
-        }
+        if (!active) return;
 
         setPdfDocument(loadedDocument);
       } catch (cause) {
@@ -97,11 +132,8 @@ export default function SecurePdfViewer({ src, watermark }: Props) {
       renderTaskRef.current?.cancel();
       renderTaskRef.current = null;
 
-      if (loadedDocument) {
-        void loadedDocument.destroy();
-      } else if (loadingTask) {
-        void loadingTask.destroy();
-      }
+      // Destroying the loading task also frees the loaded document.
+      void loadingTask?.destroy();
     };
   }, [src]);
 
@@ -125,12 +157,6 @@ export default function SecurePdfViewer({ src, watermark }: Props) {
         const viewport = pdfPage.getViewport({ scale: 1.35 });
 
         const canvas = canvasRef.current;
-        const context = canvas.getContext("2d", { alpha: false });
-
-        if (!context) {
-          throw new Error("Could not initialize the PDF canvas.");
-        }
-
         canvas.width = Math.floor(viewport.width * pixelRatio);
         canvas.height = Math.floor(viewport.height * pixelRatio);
 
@@ -138,7 +164,7 @@ export default function SecurePdfViewer({ src, watermark }: Props) {
         canvas.style.height = `${viewport.height}px`;
 
         renderTask = pdfPage.render({
-          canvasContext: context,
+          canvas,
           viewport,
           transform: pixelRatio === 1
             ? undefined
@@ -181,7 +207,7 @@ export default function SecurePdfViewer({ src, watermark }: Props) {
 
   return (
     <div
-      className="relative overflow-hidden rounded-2xl border border-cyan-300/20 bg-[#080e18]"
+      className="relative overflow-hidden print:hidden rounded-2xl border border-cyan-300/20 bg-[#080e18]"
       onContextMenu={(event) => event.preventDefault()}
       onDragStart={(event) => event.preventDefault()}
       style={{
@@ -218,7 +244,17 @@ export default function SecurePdfViewer({ src, watermark }: Props) {
           </div>
         )}
 
-        <div className="relative h-fit">
+        {concealed && (
+          <button
+            type="button"
+            onClick={() => setConcealed(false)}
+            className="absolute inset-0 z-30 bg-[#111827] text-sm text-cyan-200"
+          >
+            Document hidden. Click to resume viewing.
+          </button>
+        )}
+
+        <div className={`relative h-fit ${concealed ? "invisible" : ""}`}>
           <canvas
             ref={canvasRef}
             className={`block h-auto max-w-full ${
