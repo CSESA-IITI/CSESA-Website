@@ -1,6 +1,7 @@
 import { resolveProfileImage } from "./profileImage.js";
 import "dotenv/config";
 import { prepareImport } from "./memberImport.js";
+import { prepareEventImport, prepareProjectImport } from "./contentImport.js";
 import bcrypt from "bcryptjs";
 import cors from "cors";
 import express, { NextFunction, Request, Response } from "express";
@@ -145,6 +146,30 @@ async function authenticate(
     return fail(res, 401, "Token is invalid or expired.");
   }
 }
+// Public routes: attach the user when a valid access token is sent, otherwise
+// continue anonymously (an expired token must not break public pages).
+async function optionalAuth(
+  req: AuthedRequest,
+  _res: Response,
+  next: NextFunction,
+) {
+  const header = req.header("authorization");
+  if (header?.startsWith("Bearer ")) {
+    try {
+      const token = jwt.verify(header.slice(7), jwtSecret) as jwt.JwtPayload;
+      if (token.type === "access" && token.sub) {
+        const [rows] = await pool.execute<User[]>(
+          "SELECT * FROM users WHERE id = ?",
+          [token.sub],
+        );
+        if (rows[0]) req.user = rows[0];
+      }
+    } catch {
+      // Treat invalid or expired tokens as anonymous on public routes.
+    }
+  }
+  next();
+}
 function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
   return !req.user || !isAdmin(req.user)
     ? fail(res, 403, "You do not have permission to perform this action.")
@@ -152,12 +177,19 @@ function requireAdmin(req: AuthedRequest, res: Response, next: NextFunction) {
 }
 
 const imageUrl = (req: Request, imagePath: string | null) =>
-  resolveProfileImage(imagePath, process.env.PUBLIC_URL || `${req.protocol}://${req.get("host")}`);
-async function serializeUser(req: Request, user: User, compact = false) {
+  resolveProfileImage(
+    imagePath,
+    process.env.PUBLIC_URL || `${req.protocol}://${req.get("host")}`,
+  );
+// Emails are visible only to admins and to the user themselves.
+const canSeeEmail = (req: AuthedRequest, user: User) =>
+  Boolean(req.user && (isAdmin(req.user) || req.user.id === user.id));
+async function serializeUser(req: AuthedRequest, user: User, compact = false) {
+  const email = canSeeEmail(req, user) ? user.email : "";
   if (compact)
     return {
       id: String(user.id),
-      email: user.email,
+      email,
       first_name: user.first_name,
       last_name: user.last_name,
       role: user.role,
@@ -169,7 +201,7 @@ async function serializeUser(req: Request, user: User, compact = false) {
   );
   return {
     id: String(user.id),
-    email: user.email,
+    email,
     first_name: user.first_name,
     last_name: user.last_name,
     role: user.role,
@@ -177,7 +209,10 @@ async function serializeUser(req: Request, user: User, compact = false) {
     domain: user.domain,
     year: user.graduation_year,
     academic_year: user.academic_year || null,
-    all_domains: typeof user.all_domains === "string" ? JSON.parse(user.all_domains) : (user.all_domains || []),
+    all_domains:
+      typeof user.all_domains === "string"
+        ? JSON.parse(user.all_domains)
+        : user.all_domains || [],
     bio: user.bio || "",
     image_url: imageUrl(req, user.image_path),
     skills,
@@ -187,7 +222,7 @@ async function serializeUser(req: Request, user: User, compact = false) {
     is_admin: isAdmin(user),
   };
 }
-async function getProject(req: Request, projectId: number) {
+async function getProject(req: AuthedRequest, projectId: number) {
   const [projects] = await pool.execute<RowDataPacket[]>(
     "SELECT * FROM projects WHERE id=?",
     [projectId],
@@ -202,10 +237,14 @@ async function getProject(req: Request, projectId: number) {
     "SELECT u.* FROM users u JOIN project_members pm ON pm.user_id=u.id WHERE pm.project_id=? ORDER BY u.first_name,u.last_name",
     [projectId],
   );
-  const [available] = await pool.execute<User[]>(
-    "SELECT u.* FROM users u WHERE NOT EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id=? AND pm.user_id=u.id)",
-    [projectId],
-  );
+  // The full user list is admin-only; public visitors get an empty list.
+  const [available] =
+    req.user && isAdmin(req.user)
+      ? await pool.execute<User[]>(
+          "SELECT u.* FROM users u WHERE NOT EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id=? AND pm.user_id=u.id)",
+          [projectId],
+        )
+      : [[] as User[]];
   return {
     id: project.id,
     name: project.name,
@@ -283,6 +322,7 @@ app.post(
         401,
         "No active account found with the given credentials.",
       );
+    req.user = users[0];
     res.json({
       ...(await issueTokens(users[0])),
       user: await serializeUser(req, users[0]),
@@ -314,6 +354,24 @@ app.post(
     } catch {
       return fail(res, 401, "Invalid refresh token.");
     }
+  }),
+);
+
+// Logout: revoke the refresh token so it cannot be reused.
+app.post(
+  "/api/token/revoke/",
+  asyncRoute(async (req, res) => {
+    try {
+      const token = jwt.verify(req.body?.refresh, jwtSecret) as jwt.JwtPayload;
+      if (token.type === "refresh" && token.jti)
+        await pool.execute(
+          "UPDATE refresh_tokens SET revoked_at=UTC_TIMESTAMP() WHERE id=? AND revoked_at IS NULL",
+          [token.jti],
+        );
+    } catch {
+      // Already invalid or expired: nothing to revoke.
+    }
+    res.status(204).end();
   }),
 );
 
@@ -395,6 +453,7 @@ app
 app
   .route("/api/admin/users/")
   .get(
+    optionalAuth,
     asyncRoute(async (req, res) => {
       const [users] = await pool.execute<User[]>(
         "SELECT * FROM users WHERE is_public=TRUE ORDER BY first_name,last_name",
@@ -452,7 +511,10 @@ app
       }
     }),
   );
-const memberUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 2 * 1024 * 1024, files: 1 } });
+const memberUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 2 * 1024 * 1024, files: 1 },
+});
 app.post(
   "/api/admin/users/import/",
   authenticate,
@@ -462,8 +524,11 @@ app.post(
     if (!req.file || !req.file.originalname.toLowerCase().endsWith(".csv"))
       return fail(res, 400, "Upload a UTF-8 CSV file using the file field.");
     let members;
-    try { members = prepareImport(req.file.buffer.toString("utf8")); }
-    catch (error) { return fail(res, 400, (error as Error).message); }
+    try {
+      members = prepareImport(req.file.buffer.toString("utf8"));
+    } catch (error) {
+      return fail(res, 400, (error as Error).message);
+    }
     const seen = new Set<string>();
     const results = [];
     // Validate and hash before acquiring a transaction connection.
@@ -472,14 +537,22 @@ app.post(
       const { row, email, warnings, errors } = member;
       if (seen.has(email)) errors.push("Duplicate email in this file.");
       seen.add(email);
-      prepared.push({ member, passwordHash: errors.length ? null : await bcrypt.hash(member.phone, 12) });
+      prepared.push({
+        member,
+        passwordHash: errors.length
+          ? null
+          : await bcrypt.hash(member.phone, 12),
+      });
     }
     const conn = await pool.getConnection();
     try {
       await conn.beginTransaction();
       for (const { member, passwordHash } of prepared) {
         const { row, email, warnings, errors } = member;
-        if (errors.length) { results.push({ row, email, status: "skipped", errors, warnings }); continue; }
+        if (errors.length) {
+          results.push({ row, email, status: "skipped", errors, warnings });
+          continue;
+        }
         try {
           await conn.execute(
             "INSERT INTO users(email,password_hash,first_name,last_name,role,role_title,domain,graduation_year,department,personal_email,phone,github_link,linkedin_link,instagram_link,image_path,academic_year,all_domains) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -489,26 +562,62 @@ app.post(
         } catch (error: any) {
           if (error.code !== "ER_DUP_ENTRY") throw error;
           if (req.body?.repair_missing === "true") {
-            const fields = ["first_name", "last_name", "role", "role_title", "domain", "graduation_year", "department", "personal_email", "phone", "github_link", "linkedin_link", "instagram_link", "image_path", "academic_year", "all_domains"];
+            const fields = [
+              "first_name",
+              "last_name",
+              "role",
+              "role_title",
+              "domain",
+              "graduation_year",
+              "department",
+              "personal_email",
+              "phone",
+              "github_link",
+              "linkedin_link",
+              "instagram_link",
+              "image_path",
+              "academic_year",
+              "all_domains",
+            ];
             const values = member.values.slice(1);
-            const sets = fields.map(field => field === "all_domains"
-              ? "all_domains=IF(all_domains IS NULL OR JSON_LENGTH(all_domains)=0,?,all_domains)"
-              : field === "academic_year" ? "academic_year=COALESCE(academic_year,?)"
-              : field === "role"
-                ? "role=IF(role='ASSOCIATE' AND role_title=? AND ?='HEAD','HEAD',role)"
-                : `${field}=COALESCE(NULLIF(${field},''),?)`);
+            const sets = fields.map((field) =>
+              field === "all_domains"
+                ? "all_domains=IF(all_domains IS NULL OR JSON_LENGTH(all_domains)=0,?,all_domains)"
+                : field === "academic_year"
+                  ? "academic_year=COALESCE(academic_year,?)"
+                  : field === "role"
+                    ? "role=IF(role='ASSOCIATE' AND role_title=? AND ?='HEAD','HEAD',role)"
+                    : `${field}=COALESCE(NULLIF(${field},''),?)`,
+            );
             const params: (string | number | null)[] = [];
             fields.forEach((field, index) => {
-              if (field === "role") params.push(member.values[4], values[index]);
+              if (field === "role")
+                params.push(member.values[4], values[index]);
               else params.push(values[index]);
             });
             const [updated] = await conn.execute<mysql.ResultSetHeader>(
-              `UPDATE users SET ${sets.join(',')} WHERE email=? AND is_admin=FALSE`,
+              `UPDATE users SET ${sets.join(",")} WHERE email=? AND is_admin=FALSE`,
               [...params, email],
             );
-            results.push({ row, email, status: updated.affectedRows ? "repaired" : "skipped", errors: updated.affectedRows ? [] : ["Admin accounts cannot be repaired through import."], warnings });
+            results.push({
+              row,
+              email,
+              status: updated.affectedRows ? "repaired" : "skipped",
+              errors: updated.affectedRows
+                ? []
+                : ["Admin accounts cannot be repaired through import."],
+              warnings,
+            });
           } else {
-            results.push({ row, email, status: "skipped", errors: ["An account with this email already exists. Enable repair to fill missing fields."], warnings });
+            results.push({
+              row,
+              email,
+              status: "skipped",
+              errors: [
+                "An account with this email already exists. Enable repair to fill missing fields.",
+              ],
+              warnings,
+            });
           }
         }
       }
@@ -519,9 +628,209 @@ app.post(
     } finally {
       conn.release();
     }
-    const created = results.filter(r => r.status === "created").length;
-    const repaired = results.filter(r => r.status === "repaired").length;
-    res.json({ created, repaired, skipped: results.length - created - repaired, results });
+    const created = results.filter((r) => r.status === "created").length;
+    const repaired = results.filter((r) => r.status === "repaired").length;
+    res.json({
+      created,
+      repaired,
+      skipped: results.length - created - repaired,
+      results,
+    });
+  }),
+);
+type ContentImportResult = {
+  row: number;
+  label: string;
+  status: "created" | "skipped";
+  errors: string[];
+  warnings: string[];
+};
+const importSummary = (results: ContentImportResult[]) => {
+  const created = results.filter((r) => r.status === "created").length;
+  return { created, skipped: results.length - created, results };
+};
+app.post(
+  "/api/admin/projects/import/",
+  authenticate,
+  requireAdmin,
+  memberUpload.single("file"),
+  asyncRoute(async (req: AuthedRequest, res) => {
+    if (!req.file || !req.file.originalname.toLowerCase().endsWith(".csv"))
+      return fail(res, 400, "Upload a UTF-8 CSV file using the file field.");
+    let projects;
+    try {
+      projects = prepareProjectImport(req.file.buffer.toString("utf8"));
+    } catch (error) {
+      return fail(res, 400, (error as Error).message);
+    }
+    const seen = new Set<string>();
+    const results: ContentImportResult[] = [];
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      for (const project of projects) {
+        const { row, name, errors, warnings } = project;
+        const nameKey = name.toLowerCase();
+        if (name && seen.has(nameKey))
+          errors.push("Duplicate project name in this file.");
+        seen.add(nameKey);
+        if (!errors.length) {
+          const [existing] = await conn.execute<RowDataPacket[]>(
+            "SELECT id FROM projects WHERE name=? LIMIT 1",
+            [name],
+          );
+          if (existing[0])
+            errors.push("A project with this name already exists.");
+        }
+        if (errors.length) {
+          results.push({
+            row,
+            label: name,
+            status: "skipped",
+            errors,
+            warnings,
+          });
+          continue;
+        }
+        const domainIds: number[] = [];
+        for (const domainName of project.domains) {
+          const [found] = await conn.execute<RowDataPacket[]>(
+            "SELECT id FROM domains WHERE name=? LIMIT 1",
+            [domainName],
+          );
+          if (found[0]) domainIds.push(found[0].id);
+          else {
+            const [inserted] = await conn.execute<mysql.ResultSetHeader>(
+              "INSERT INTO domains(name) VALUES(?)",
+              [domainName],
+            );
+            domainIds.push(inserted.insertId);
+            warnings.push(`New domain created: ${domainName}.`);
+          }
+        }
+        const memberIds: number[] = [];
+        if (project.memberEmails.length) {
+          const [users] = await conn.query<RowDataPacket[]>(
+            "SELECT id,LOWER(email) AS email FROM users WHERE LOWER(email) IN (?)",
+            [project.memberEmails],
+          );
+          const found = new Set(users.map((u) => u.email));
+          memberIds.push(...users.map((u) => u.id));
+          const missing = project.memberEmails.filter((e) => !found.has(e));
+          if (missing.length)
+            warnings.push(
+              `No account found for team members: ${missing.join(", ")}.`,
+            );
+        }
+        const [created] = await conn.execute<mysql.ResultSetHeader>(
+          "INSERT INTO projects(name,description,tech_stack,github_link,deployment_link,created_by) VALUES(?,?,?,?,?,?)",
+          [
+            name,
+            project.description,
+            project.techStack,
+            project.githubLink,
+            project.deploymentLink,
+            req.user!.id,
+          ],
+        );
+        for (const domainId of new Set(domainIds))
+          await conn.execute(
+            "INSERT IGNORE INTO project_domains(project_id,domain_id) VALUES(?,?)",
+            [created.insertId, domainId],
+          );
+        for (const userId of new Set(memberIds))
+          await conn.execute(
+            "INSERT IGNORE INTO project_members(project_id,user_id) VALUES(?,?)",
+            [created.insertId, userId],
+          );
+        results.push({
+          row,
+          label: name,
+          status: "created",
+          errors: [],
+          warnings,
+        });
+      }
+      await conn.commit();
+    } catch (error) {
+      await conn.rollback();
+      throw error;
+    } finally {
+      conn.release();
+    }
+    res.json(importSummary(results));
+  }),
+);
+app.post(
+  "/api/admin/events/import/",
+  authenticate,
+  requireAdmin,
+  memberUpload.single("file"),
+  asyncRoute(async (req: AuthedRequest, res) => {
+    if (!req.file || !req.file.originalname.toLowerCase().endsWith(".csv"))
+      return fail(res, 400, "Upload a UTF-8 CSV file using the file field.");
+    let events;
+    try {
+      events = prepareEventImport(req.file.buffer.toString("utf8"));
+    } catch (error) {
+      return fail(res, 400, (error as Error).message);
+    }
+    const seen = new Set<string>();
+    const results: ContentImportResult[] = [];
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      for (const event of events) {
+        const { row, title, errors, warnings, date } = event;
+        const eventKey = `${title.toLowerCase()}|${date?.getTime()}`;
+        if (date && seen.has(eventKey))
+          errors.push("Duplicate event (same title and date) in this file.");
+        seen.add(eventKey);
+        if (!errors.length) {
+          const [existing] = await conn.execute<RowDataPacket[]>(
+            "SELECT id FROM events WHERE title=? AND date=? LIMIT 1",
+            [title, date],
+          );
+          if (existing[0])
+            errors.push("An event with this title and date already exists.");
+        }
+        if (errors.length) {
+          results.push({
+            row,
+            label: title,
+            status: "skipped",
+            errors,
+            warnings,
+          });
+          continue;
+        }
+        await conn.execute(
+          "INSERT INTO events(title,description,date,location,image_path,created_by) VALUES(?,?,?,?,?,?)",
+          [
+            title,
+            event.description,
+            date,
+            event.location,
+            event.imagePath,
+            req.user!.id,
+          ],
+        );
+        results.push({
+          row,
+          label: title,
+          status: "created",
+          errors: [],
+          warnings,
+        });
+      }
+      await conn.commit();
+    } catch (error) {
+      await conn.rollback();
+      throw error;
+    } finally {
+      conn.release();
+    }
+    res.json(importSummary(results));
   }),
 );
 
@@ -548,6 +857,7 @@ app.get(
 app
   .route("/api/projects/")
   .get(
+    optionalAuth,
     asyncRoute(async (req, res) => {
       const [projects] = await pool.execute<RowDataPacket[]>(
         "SELECT id FROM projects ORDER BY created_at DESC",
@@ -616,6 +926,7 @@ app
 app
   .route("/api/projects/:projectId/")
   .get(
+    optionalAuth,
     asyncRoute(async (req, res) => {
       const projectId = id(String(req.params.projectId));
       const project = projectId && (await getProject(req, projectId));
@@ -791,6 +1102,7 @@ app.get(
 app
   .route("/api/events/")
   .get(
+    optionalAuth,
     asyncRoute(async (req: AuthedRequest, res) => {
       const [events] = await pool.execute<RowDataPacket[]>(
         "SELECT id FROM events ORDER BY date DESC",
@@ -846,6 +1158,7 @@ app.get(
 app
   .route("/api/events/:eventId/")
   .get(
+    optionalAuth,
     asyncRoute(async (req: AuthedRequest, res) => {
       const eventId = id(String(req.params.eventId));
       const event = eventId && (await getEvent(req, eventId));
@@ -953,13 +1266,11 @@ app.post(
           console.error("Contact email failed:", error.message),
         );
     }
-    res
-      .status(201)
-      .json({
-        message:
-          "Your message has been sent successfully! We'll get back to you soon.",
-        success: true,
-      });
+    res.status(201).json({
+      message:
+        "Your message has been sent successfully! We'll get back to you soon.",
+      success: true,
+    });
   }),
 );
 
@@ -980,5 +1291,3 @@ pool
     console.error("Database connection failed:", error.message);
     process.exit(1);
   });
-
-

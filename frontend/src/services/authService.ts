@@ -38,6 +38,18 @@ class AuthService {
     return response.data;
   }
 
+  // Revoke the refresh token on the server (this is the best effort), then clear local state.
+  async revokeSession(): Promise<void> {
+    const refresh = localStorage.getItem('refreshToken');
+    this.logout();
+    if (!refresh) return;
+    try {
+      await apiClient.post('/token/revoke/', { refresh });
+    } catch {
+      // Local logout already happened; an unreachable server must not block it.
+    }
+  }
+
   logout(): void {
     localStorage.removeItem('accessToken');
     localStorage.removeItem('refreshToken');
@@ -113,8 +125,9 @@ class AuthService {
         refresh: refreshToken
       });
       
-      const { access } = response.data;
+      const { access, refresh } = response.data;
       localStorage.setItem('accessToken', access);
+      if (refresh) localStorage.setItem('refreshToken', refresh);
       return access;
     } catch (error) {
       // Refresh failed, clear tokens

@@ -70,8 +70,11 @@ apiClient.interceptors.response.use(
           refresh: refreshToken
         });
 
-        const { access } = response.data;
+        // const { access } = response.data;
+        // The API rotates refresh tokens: the old one is revoked, so we keep the new one.
+        const { access, refresh } = response.data;
         localStorage.setItem('accessToken', access);
+        if (refresh) localStorage.setItem('refreshToken', refresh);
         
         processQueue(null, access);
         

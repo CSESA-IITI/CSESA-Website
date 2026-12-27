@@ -4,6 +4,7 @@ import { getProjects } from "../services/api";
 import { useAuth } from "../contexts/AuthContext";
 import authService, { User } from "../services/authService";
 import AddProjectModal from "../components/AddProjectModal";
+import ImportContentModal from "../components/ImportContentModal";
 import ProjectCard from "../components/ProjectCard";
 import ProjectDetails from "../components/ProjectDetails";
 
@@ -19,6 +20,7 @@ const Projects = () => {
   const { isAuthenticated, user } = useAuth();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [allUsers, setAllUsers] = useState<User[]>([]);
+  const [isImportOpen, setIsImportOpen] = useState(false);
 
   useEffect(() => {
     const fetchProjectsAndUsers = async () => {
@@ -104,6 +106,16 @@ const Projects = () => {
               Add Project
             </motion.button>
           )}
+          {isAuthenticated && user?.is_admin && (
+            <motion.button
+              whileHover={{ scale: 1.05 }}
+              whileTap={{ scale: 0.95 }}
+              onClick={() => setIsImportOpen(true)}
+              className="ml-4 px-6 py-3 border border-blue-400/50 text-blue-200 hover:bg-blue-500/10 rounded-full font-semibold transition-all duration-300"
+            >
+              Import CSV
+            </motion.button>
+          )}
         </div>
 
         {loading && <div className="text-center text-white/70">Loading Projects...</div>}
@@ -152,6 +164,18 @@ const Projects = () => {
         onProjectAdded={(newProject) => setProjects([newProject, ...projects])}
         allUsers={allUsers}
       />
+
+      {isImportOpen && (
+        <ImportContentModal
+          kind="projects"
+          onClose={() => setIsImportOpen(false)}
+          onImported={() => {
+            getProjects()
+              .then((response) => setProjects(response.data))
+              .catch((err) => console.error(err));
+          }}
+        />
+      )}
     </section>
   );
 };

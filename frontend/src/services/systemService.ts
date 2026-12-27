@@ -8,45 +8,27 @@ export interface SystemStats {
   upcomingEvents: number;
 }
 
+// Live counts for the About page. A failed request counts as 0 instead of showing made-up numbers.
 class SystemService {
   async getSystemStats(): Promise<SystemStats> {
-    let stats = {
-      totalUsers: 2,
-      totalEvents: 5,
-      totalProjects: 2, 
-      activeMembers: 1,
-      upcomingEvents: 2,
+    const [users, projects, events] = await Promise.allSettled([
+      apiClient.get('/admin/users/'),
+      apiClient.get('/projects/'),
+      apiClient.get('/events/'),
+    ]);
+    const list = (result: PromiseSettledResult<{ data: unknown }>) =>
+      result.status === 'fulfilled' && Array.isArray(result.value.data) ? result.value.data : [];
+
+    const memberList = list(users);
+    const eventList = list(events) as { date: string }[];
+    const now = new Date();
+    return {
+      totalUsers: memberList.length,
+      activeMembers: memberList.length,
+      totalProjects: list(projects).length,
+      totalEvents: eventList.length,
+      upcomingEvents: eventList.filter((event) => new Date(event.date) > now).length,
     };
-
-    try {
-      const projectsResponse = await apiClient.get('/projects/');
-      const projects = projectsResponse.data;
-      stats.totalProjects = projects.length;
-      
-      console.log('✅ Projects data loaded:', { 
-        totalProjects: stats.totalProjects, 
-      });
-    } catch (error) {
-      console.warn('⚠️ Failed to fetch projects data');
-    }
-
-    try {
-      const eventsResponse = await apiClient.get('/events/');
-      const events = eventsResponse.data;
-      stats.totalEvents = events.length;
-      stats.upcomingEvents = events.filter((event: any) => 
-        new Date(event.date) > new Date()
-      ).length;
-      console.log('✅ Events data loaded:', { 
-        totalEvents: stats.totalEvents, 
-        upcomingEvents: stats.upcomingEvents 
-      });
-    } catch (error) {
-      console.warn('⚠️ Failed to fetch events data');
-    }
-
-    console.log('📊 Final stats:', stats);
-    return stats;
   }
 }
 

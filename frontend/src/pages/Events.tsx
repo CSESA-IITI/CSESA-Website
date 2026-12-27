@@ -6,6 +6,7 @@ import eventService, { Event, EventAPIError } from "../services/eventService";
 import LoadingSpinner from "../components/LoadingSpinner";
 import AddEventModal from "../components/AddEventModal";
 import EditEventModal from "../components/EditEventModal";
+import ImportContentModal from "../components/ImportContentModal";
 
 type FilterType = 'all' | 'my';
 
@@ -19,6 +20,7 @@ const Events: React.FC = () => {
   const [activeFilter, setActiveFilter] = useState<FilterType>('all');
   const [selectedEvent, setSelectedEvent] = useState<Event | null>(null);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isImportOpen, setIsImportOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [eventToEdit, setEventToEdit] = useState<Event | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<Event | null>(null);
@@ -232,6 +234,7 @@ const Events: React.FC = () => {
             )}
           </div>
 
+          <div className="flex flex-wrap justify-center gap-3">
           {canCreateEvents && (
             <motion.button
               whileHover={{ scale: 1.05 }}
@@ -243,6 +246,17 @@ const Events: React.FC = () => {
               Create Event
             </motion.button>
           )}
+          {canCreateEvents && (
+            <motion.button
+              whileHover={{ scale: 1.05 }}
+              whileTap={{ scale: 0.95 }}
+              onClick={() => setIsImportOpen(true)}
+              className="px-6 py-3 border border-blue-400/50 text-blue-200 hover:bg-blue-500/10 rounded-full font-semibold transition-all duration-300"
+            >
+              Import CSV
+            </motion.button>
+          )}
+          </div>
         </div>
 
         {loading && (
@@ -460,6 +474,14 @@ const Events: React.FC = () => {
           onClose={() => setIsAddModalOpen(false)}
           onEventAdded={handleEventCreated}
         />
+
+        {isImportOpen && (
+          <ImportContentModal
+            kind="events"
+            onClose={() => setIsImportOpen(false)}
+            onImported={() => fetchEvents(activeFilter)}
+          />
+        )}
 
         {eventToEdit && (
           <EditEventModal

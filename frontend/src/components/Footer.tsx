@@ -71,7 +71,7 @@ const Footer: React.FC = () => {
                 See how we can help you, get in touch today.
               </h3>
               <motion.a
-                href={siteConfig.email}
+                href={`mailto:${siteConfig.email}`}
                 className="inline-flex items-center gap-2 text-indigo-200"
                 whileHover={{ color: '#FFFFFF', x: 5, transition: { duration: 0.2 } }}
               >

@@ -38,7 +38,7 @@ export function parseCsv(text: string): string[][] {
   return rows;
 }
 
-const key = (value: string) =>
+export const key = (value: string) =>
   value
     .trim()
     .toLowerCase()
